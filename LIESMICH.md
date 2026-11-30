@@ -11,6 +11,8 @@ Statische Seite (GitHub Pages) plus Supabase für Konten, Abgleich und KI-Vorsch
 | --- | --- |
 | `index.html` | die ganze App (Aussehen, Logik, Texte) |
 | `willkommen/` | Landingpage mit Warteliste (speicherpunkt.zbinden.space/willkommen/) |
+| `beta/` | Einstieg für Tester (speicherpunkt.zbinden.space/beta/): Einrichten in vier Schritten, Bitte um Rückmeldung |
+| `404.html` | Hinweis bei falscher Adresse |
 | `datenschutz.html`, `impressum.html` | Rechtstexte; gelb markierte Stellen vor dem Veröffentlichen ausfüllen |
 | `seiten.css` | gemeinsames Aussehen von Landingpage und Rechtstexten |
 | `sw.js` | Offline-Cache, damit die App ohne Internet startet |

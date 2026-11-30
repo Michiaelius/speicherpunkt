@@ -35,7 +35,7 @@ with sync_playwright() as p:
     for w, h, scheme in [(320, 640, "light"), (390, 844, "dark"), (1280, 900, "light")]:
         ctx = b.new_context(viewport={"width": w, "height": h}, color_scheme=scheme); ctx.add_init_script(INIT)
         pg = watch(ctx.new_page(), f"pages{w}")
-        for path, must in [("willkommen/", "Den Faden"), ("datenschutz.html", "Datenschutz"), ("impressum.html", "Impressum")]:
+        for path, must in [("willkommen/", "Den Faden"), ("beta/", "mittestest"), ("datenschutz.html", "Datenschutz"), ("impressum.html", "Impressum")]:
             pg.goto(BASE + path); pg.wait_for_timeout(300)
             body = pg.text_content("body")
             check(must.replace(" ", "") in body.replace(" ", ""), f"{path} @{w}: heading missing")
