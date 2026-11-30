@@ -83,6 +83,8 @@ with sync_playwright() as p:
     pg = watch(ctx.new_page(), "mit"); pg.goto(BASE); pg.wait_for_timeout(1200)
     signup(pg, "ja@example.ch"); uid = S.users["ja@example.ch"]["id"]
     new_project(pg, "Steuern", "Lohnausweis suchen", remind="1"); pg.wait_for_timeout(300)
+    check(pg.locator("#intro-card").is_visible() and pg.locator("#push-hint").count() == 0, "solange die Einführung zu sehen ist, kein zweiter Tipp")
+    pg.click("[data-action=intro-done]")
     check(pg.locator("#push-hint").is_visible(), "Tipp auf der Startseite fehlt (Projekt mit Erinnerung, Mitteilungen aus)")
     pg.click("#push-hint button"); pg.wait_for_timeout(400)
     check(pg.locator("[data-action=push-on]").is_visible(), "Knopf zum Einschalten fehlt: " + pg.text_content("#push"))

@@ -1,5 +1,16 @@
 # Änderungen
 
+## Version 11 (30. November 2026)
+
+Neu
+- **Kurze Einführung** auf der Startseite nach dem Erstellen eines Kontos: drei Sätze, wie Speicherpunkt gedacht ist,
+  mit direktem Knopf für die Erinnerungen. Mit „Verstanden“ verschwindet sie; in den Einstellungen lässt sie sich nochmals öffnen.
+- **Frage nach zwei Wochen:** „Hilft es dir beim Dranbleiben?“ mit drei Antworten und einem freiwilligen Satz. Anonym.
+  „Später“ fragt nach einer Woche nochmals, „Nicht mehr fragen“ nie mehr. Antworten in der Tabelle `sp_feedback`.
+- **Einstiegsseite für Tester** unter `/beta/` und eine Hinweisseite bei falscher Adresse.
+
+Einrichten: `supabase-setup.sql` nochmals ausführen (legt `sp_feedback` an). Ohne das bietet die App an, die Antwort per E-Mail zu schicken.
+
 ## Version 10 (22. November 2026)
 
 Neu

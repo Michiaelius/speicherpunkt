@@ -29,7 +29,7 @@ Statische Seite (GitHub Pages) plus Supabase für Konten, Abgleich und KI-Vorsch
 1. Alle Dateien im GitHub-Repository ersetzen: Add file → Upload files, dann den **Inhalt** dieses Ordners
    (alle Dateien **und Ordner**) per Drag-and-drop ins Fenster ziehen. Nicht über „choose your files“,
    sonst landen alle Dateien ohne Ordner im Hauptordner und die Willkommensseite überschreibt die App.
-2. In `sw.js` steht `const VERSION = "sp-v10";`. Bei jeder neuen Version hochzählen,
+2. In `sw.js` steht `const VERSION = "sp-v11";`. Bei jeder neuen Version hochzählen,
    damit installierte Apps die neuen Dateien laden.
 3. Die Version steht auch in `index.html` (`APP_VERSION`) und unten in den Einstellungen der App.
    So siehst du auf dem Handy, ob die neue Version angekommen ist.
@@ -103,6 +103,12 @@ Kontrolle: Edge Functions → push → Logs, oder im SQL Editor `select * from c
 Supabase → Table Editor → **sp_wiederkehr**. Eine Zeile pro Woche, in der Geräte zum ersten Mal kamen:
 wie viele Geräte, und wie viele davon in Woche 1, in Woche 2 oder später wieder da waren.
 Gezählt wird anonym (zufällige Gerätenummer und Datum, höchstens einmal pro Tag); in den Einstellungen der App abschaltbar.
+
+## Rückmeldungen lesen
+
+Nach zwei Wochen fragt die App auf der Startseite einmal: „Hilft es dir beim Dranbleiben?“ (Ja / Geht so / Eher nicht, dazu ein freiwilliger Satz).
+Die Antworten stehen in Supabase → Table Editor → **sp_feedback**: Antwort, Text, Anzahl Tage seit dem ersten Projekt, App-Version, Datum.
+Sie sind anonym. „Später“ fragt nach einer Woche nochmals, „Nicht mehr fragen“ nie mehr.
 
 ## KI-Vorschläge für Mini-Schritte (optional)
 

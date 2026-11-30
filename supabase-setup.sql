@@ -333,6 +333,25 @@ from f group by 1 order by 1 desc;
 revoke all on public.sp_wiederkehr from anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------
+-- Rückmeldungen aus der App (ab Version 11): anonym, nur eintragen, nie über die App lesbar.
+-- Anschauen: Supabase → Table Editor → sp_feedback.
+-- ---------------------------------------------------------------------------------------------
+create table if not exists public.sp_feedback (
+  id         uuid primary key default gen_random_uuid(),
+  rating     text check (rating is null or rating in ('gut', 'mittel', 'schlecht')),
+  note       text check (note is null or char_length(note) <= 1000),
+  days       int  check (days is null or days between 0 and 100000),
+  version    text check (version is null or char_length(version) <= 10),
+  created_at timestamptz not null default now(),
+  check (rating is not null or note is not null)
+);
+alter table public.sp_feedback enable row level security;
+drop policy if exists "sp_feedback eintragen" on public.sp_feedback;
+create policy "sp_feedback eintragen" on public.sp_feedback for insert to anon, authenticated with check (true);
+revoke all on public.sp_feedback from anon, authenticated;
+grant insert on public.sp_feedback to anon, authenticated;
+
+-- ---------------------------------------------------------------------------------------------
 -- Zeitplan für die Erinnerungen einschalten (ganz am Schluss, damit ein Fehler hier nichts anderes stört)
 -- ---------------------------------------------------------------------------------------------
 create or replace function public.sp_push_zeitplan()

@@ -147,6 +147,15 @@ try:
     check("NICHT aktiv" in L.psql("select sp_push_zeitplan()"), "D Zeitplan meldet fehlende Erweiterung verständlich")
     rest("POST", "/rpc/sp_push_subscribe", {"p_endpoint": EP, **KEYS}, jwt=X)
     rest("POST", "/rpc/sp_delete_account", {}, jwt=X); check(L.psql("select count(*) from sp_push_subs") == "0", "D Konto löschen entfernt die Geräte")
+    # Rückmeldungen: nur eintragen, nie lesen
+    st, j = rest("POST", "/sp_feedback", {"rating": "gut", "note": "Hilft mir", "days": 15, "version": "11"}, prefer="return=minimal"); check(st == 201, f"D Rückmeldung ohne Anmeldung ({st} {j})")
+    st, j = rest("POST", "/sp_feedback", {"rating": None, "note": "Nur Text", "days": 20, "version": "11"}, jwt=W, prefer="return=minimal"); check(st == 201, f"D Rückmeldung nur mit Text ({st} {j})")
+    for bad in ({"rating": "super"}, {"rating": None, "note": None}, {"rating": "gut", "note": "x" * 1001}, {"rating": "gut", "days": -1}):
+        st, j = rest("POST", "/sp_feedback", bad, prefer="return=minimal"); check(st == 400, f"D ungültige Rückmeldung angenommen: {bad} ({st})")
+    for tok in (None, W):
+        st, j = rest("GET", "/sp_feedback?select=*", jwt=tok); check(st in (401, 403), f"D Rückmeldungen von aussen lesbar ({st})")
+        st, j = rest("DELETE", "/sp_feedback?rating=eq.gut", jwt=tok); check(st in (401, 403), f"D Rückmeldungen von aussen löschbar ({st})")
+    check(L.psql("select count(*) from sp_feedback") == "2", "D genau zwei Rückmeldungen gespeichert")
     # Zählung
     DEV = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
     st, j = rest("POST", "/rpc/sp_seen", {"p_device": DEV}); check(st in (200, 204), f"D Zählung ohne Anmeldung ({st} {j})")

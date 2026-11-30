@@ -258,7 +258,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
   const CFG = window.SP_CONFIG || {};
   const SYNC_ON = !!(CFG.url && CFG.key);
   const DAY = 86400000;
-  const APP_VERSION = "10";
+  const APP_VERSION = "11";
   const $app = document.getElementById("app");
   const $toast = document.getElementById("toast");
 
@@ -469,7 +469,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
     }
     if (link.type === "recovery") { view = { name: "settings", authMode: "newpass" }; render(); }
     else { view = { name: "home" }; render(); toast("Angemeldet."); }
-    syncNow();
+    syncNow().then(() => { if (link.type !== "recovery") { maybeIntro(link.type === "signup"); if (view.name === "home") render(); } });
   }
 
   async function deleteAccount() {
@@ -648,6 +648,45 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
       localStorage.setItem(SEENKEY, today);
       call("/rest/v1/rpc/sp_seen", { method: "POST", body: { p_device: id } }).catch(() => { try { localStorage.removeItem(SEENKEY); } catch {} });
     } catch {}
+  }
+
+  // ---------- Kurze Einführung nach dem Anmelden und Frage nach zwei Wochen ----------
+  const INTROKEY = "speicherpunkt.intro", FBKEY = "speicherpunkt.feedback", FB_MAIL = "speicherpunkt@zbinden.online";
+  function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+  function lsSet(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} }
+  // Nach dem Erstellen eines Kontos immer, nach dem Anmelden nur, wenn im Konto noch nichts ist. Pro Gerät einmal.
+  function maybeIntro(created) { if (!lsGet(INTROKEY) && (created || !state.projects.length)) lsSet(INTROKEY, "show"); }
+  function introCard() {
+    if (!session || lsGet(INTROKEY) !== "show") return "";
+    const canPush = pushSupport() && Notification.permission !== "denied";
+    const third = pushOn ? `<p><strong>Erinnerungen sind eingeschaltet.</strong> Wähle beim Speichern, wann sich die App melden soll.</p>`
+      : canPush ? `<p><strong>Lass dich erinnern.</strong> Die App meldet sich am gewählten Tag mit deinem nächsten Schritt, auch wenn sie zu ist. <button class="ghostlink" data-action="push-on">Erinnerungen einschalten</button></p>`
+      : isIOS() && !pushSupport() ? `<p><strong>Lass dich erinnern.</strong> Leg Speicherpunkt dafür auf den Home-Bildschirm (in Safari: Teilen, dann „Zum Home-Bildschirm“) und schalte die Erinnerungen danach in den Einstellungen ein.</p>`
+      : `<p><strong>Lass dich erinnern.</strong> Wähle beim Speichern eine Erinnerung und trag sie mit einem Tipp in deinen Kalender ein.</p>`;
+    return `<section class="panel" id="intro-card" aria-labelledby="intro-h"><h2 id="intro-h">Willkommen. So geht’s:</h2>
+      <div class="howto"><span class="num c4">1</span><p><strong>Bevor du aufhörst:</strong> Speicherpunkt setzen. Ein Satz, wo du stehst, und ein nächster Schritt, so klein, dass er fast lächerlich ist.</p>
+      <span class="num c0">2</span><p><strong>Wenn du zurückkommst:</strong> Du siehst, wo du warst, und genau diesen einen Schritt. Egal ob nach einem Tag oder nach drei Wochen.</p>
+      <span class="num c2">3</span>${third}</div>
+      ${view.pushErr ? `<div class="error" id="intro-err">${esc(view.pushErr)}</div>` : ""}
+      <div class="row">${state.projects.length ? "" : `<button class="primary" data-action="new">Erstes Projekt anlegen ${ARROW}</button>`}<button data-action="intro-done">Verstanden</button></div></section>`;
+  }
+  function firstUse() { return state.projects.reduce((m, p) => Math.min(m, p.created || m), now()); }
+  function fbDue() {
+    if (!SYNC_ON || !state.projects.length) return false;
+    const f = lsGet(FBKEY);
+    if (f === "done") return false;
+    return now() >= (Number(f) || firstUse() + 14 * DAY);
+  }
+  const FB_RATES = [{ r: "gut", label: "Ja, es hilft" }, { r: "mittel", label: "Geht so" }, { r: "schlecht", label: "Eher nicht" }];
+  function feedbackCard() {
+    if (!fbDue() || lsGet(INTROKEY) === "show") return "";
+    return `<section class="panel" id="feedback" aria-labelledby="fb-h"><h2 id="fb-h">Kurze Frage</h2>
+      <p id="fb-q">Du nutzt Speicherpunkt jetzt seit gut zwei Wochen. Hilft es dir beim Dranbleiben?</p>
+      <div class="chips" role="group" aria-labelledby="fb-q">${FB_RATES.map(x => `<button type="button" class="chip" data-action="fb-rate" data-r="${x.r}" aria-pressed="${view.fbRate === x.r}">${x.label}</button>`).join("")}</div>
+      <div class="field"><label for="f-fb">Was fehlt oder nervt? (freiwillig)</label><textarea id="f-fb" maxlength="1000" placeholder="Ein Satz genügt">${esc(view.fbText || "")}</textarea></div>
+      ${view.fbErr ? `<div class="error" id="fb-err">${esc(view.fbErr)} <a href="mailto:${FB_MAIL}?subject=${encodeURIComponent("Rückmeldung zu Speicherpunkt")}&body=${encodeURIComponent(view.fbText || "")}">Stattdessen per E-Mail schicken</a></div>` : ""}
+      <div class="row"><button class="primary" data-action="fb-send" ${view.fbBusy ? "disabled" : ""}>Senden</button><button data-action="fb-later">Später</button><button class="ghostlink" data-action="fb-never">Nicht mehr fragen</button></div>
+      <p class="hint">Anonym: Gespeichert wird nur deine Antwort, ohne Namen und ohne Konto.</p></section>`;
   }
 
   // ---------- Vorschläge für Mini-Schritte ----------
@@ -914,6 +953,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
       let h = `<header class="top"><span class="eyebrow">Speicherpunkt</span><button class="pill" data-action="settings">Einstellungen</button></header>
       <section class="intro">${WAVE}<h1 class="title" tabindex="-1">Ein Schritt <em>nach dem</em> anderen.</h1>
         ${showingExamples() ? `<p class="sub">Setz einen Speicherpunkt, bevor du aufhörst. Wenn du zurückkommst, wartet genau ein nächster Schritt auf dich.</p>` : weekLine()}</section>`;
+      h += introCard();
       if (showingExamples()) h += `<p class="banner" id="examples-note"><span class="tag">Beispiel</span><span>So sieht es aus, wenn du ein paar Projekte hast. Sobald du dein erstes eigenes anlegst, verschwinden die Beispiele.</span></p>`;
       if (s) {
         const c = current(s);
@@ -932,7 +972,8 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
         h += `<section class="card hero"><h2 class="eyebrow" style="--dot: var(--rose)">Alles ruht gerade</h2><p class="big-step">Das ist in Ordnung. Wenn du so weit bist, weck ein Projekt <em>auf.</em></p></section>`;
       }
       h += `<button class="add" data-action="new">+ Neues Projekt</button>`;
-      if (SYNC_ON && session && pushSupport() && !pushOn && !pushWanted() && Notification.permission !== "denied" && state.projects.some(p => p.remindAt && !p.paused && !p.finished))
+      h += feedbackCard();
+      if (lsGet(INTROKEY) !== "show" && SYNC_ON && session && pushSupport() && !pushOn && !pushWanted() && Notification.permission !== "denied" && state.projects.some(p => p.remindAt && !p.paused && !p.finished))
         h += `<p class="banner" id="push-hint"><span class="tag">Tipp</span><span>Soll sich die App melden, wenn eine Erinnerung fällig ist? <button class="ghostlink" data-action="settings">Mitteilungen einschalten</button></span></p>`;
       if (SYNC_ON && !session && state.projects.length) h += `<p class="banner" id="login-hint"><span class="tag">Tipp</span><span>Auch auf dem PC oder einem zweiten Handy? <button class="ghostlink" data-action="settings">Melde dich an</button>, dann erscheinen deine Projekte überall.</span></p>`;
       const others = due.concat(active.filter(p => !due.includes(p)));
@@ -1090,6 +1131,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
         : `<div class="row"><button data-action="wipe">Alle Projekte löschen</button></div>`}
       </section></div>
       <nav class="legal" aria-label="Rechtliches"><a href="willkommen/">Über Speicherpunkt</a><a href="datenschutz.html">Datenschutz</a><a href="impressum.html">Impressum</a></nav>
+      ${session ? `<p class="center"><button type="button" class="ghostlink small-link" data-action="intro-show">Kurze Einführung nochmals ansehen</button></p>` : ""}
       <p class="small center version" id="version">Speicherpunkt · Version ${APP_VERSION}</p>`;
     }
   };
@@ -1265,8 +1307,9 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
       case "settings": view = { name: "settings" }; confirmFor = null; render(); afterNav(); refreshPush(); break;
       case "push-on": {
         const v = view; v.pushBusy = true; v.pushErr = ""; b.disabled = true;
-        pushEnable().then(() => { v.pushBusy = false; if (view === v) repaintPush(); toast("Eingeschaltet. Die App meldet sich, wenn eine Erinnerung fällig ist."); })
-          .catch(e => { v.pushBusy = false; v.pushErr = pushErr(e); if (view === v) repaintPush(); });
+        const again = () => { if (view !== v) return; if (v.name === "settings") repaintPush(); else render(); };
+        pushEnable().then(() => { v.pushBusy = false; again(); toast("Eingeschaltet. Die App meldet sich, wenn eine Erinnerung fällig ist."); })
+          .catch(e => { v.pushBusy = false; v.pushErr = pushErr(e); again(); });
         break;
       }
       case "push-off": {
@@ -1280,6 +1323,21 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
         pushSub().then(sub => { if (!sub) throw new Error("kein Gerät"); return call("/rest/v1/rpc/sp_push_test", { method: "POST", auth: true, body: { p_endpoint: sub.endpoint } }); })
           .then(ok => toast(ok === false ? "Die letzte Probe ist noch unterwegs. Warte einen Moment." : "Probe ist unterwegs. Sie sollte in wenigen Sekunden erscheinen, spätestens in 5 Minuten."),
                 e => toast(e && e.code === "offline" ? "Keine Verbindung." : "Die Probe hat nicht geklappt."));
+        break;
+      }
+      case "intro-done": lsSet(INTROKEY, "done"); view.pushErr = ""; render(); break;
+      case "intro-show": lsSet(INTROKEY, "show"); view = { name: "home" }; confirmFor = null; render(); afterNav(); break;
+      case "fb-rate": view.fbRate = b.dataset.r; b.parentElement.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === b))); break;
+      case "fb-later": lsSet(FBKEY, String(now() + 7 * DAY)); view.fbErr = ""; render(); toast("Alles klar, ich frage in einer Woche nochmals."); break;
+      case "fb-never": lsSet(FBKEY, "done"); render(); toast("In Ordnung, die Frage kommt nicht mehr."); break;
+      case "fb-send": {
+        const v = view, ta = $app.querySelector("#f-fb"); v.fbText = ta ? ta.value.trim() : (v.fbText || "");
+        if (!v.fbRate && !v.fbText) { v.fbErr = "Wähle eine Antwort oder schreib einen Satz."; render(); break; }
+        v.fbBusy = true; v.fbErr = ""; b.disabled = true;
+        call("/rest/v1/sp_feedback", { method: "POST", headers: { Prefer: "return=minimal" },
+          body: { rating: v.fbRate || null, note: v.fbText || null, days: Math.round((now() - firstUse()) / DAY), version: APP_VERSION } })
+          .then(() => { lsSet(FBKEY, "done"); v.fbBusy = false; if (view === v) render(); toast("Danke! Das hilft sehr."); })
+          .catch(e => { v.fbBusy = false; v.fbErr = e && e.code === "offline" ? "Keine Verbindung. Versuch es später nochmals." : "Senden hat nicht geklappt."; if (view === v) render(); });
         break;
       }
       case "count-toggle": {
@@ -1416,6 +1474,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
       signIn(email, password, mode === "signup").then(res => {
         view.authBusy = false;
         if (res === "confirm") { view.authMode = "login"; view.authInfo = "Fast geschafft: Wir haben dir eine E-Mail geschickt. Bestätige deine Adresse und melde dich dann hier an."; render(); return; }
+        maybeIntro(mode === "signup");
         view = { name: "home" }; render(); afterNav();
         toast(state.projects.length ? "Angemeldet. Deine Projekte sind abgeglichen." : "Angemeldet.");
       }).catch(err => { view.authBusy = false; view.authErr = authError(err); render(); });
@@ -1462,6 +1521,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
 
   $app.addEventListener("input", e => {
     if (e.target.matches("[aria-invalid]")) e.target.removeAttribute("aria-invalid");
+    if (e.target.id === "f-fb") view.fbText = e.target.value;
   });
 
   // live minute counter in focus view

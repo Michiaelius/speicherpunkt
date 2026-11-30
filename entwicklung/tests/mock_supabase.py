@@ -25,6 +25,8 @@ class Store:
         self.push_missing = False
         self.push_subs = {}   # endpoint -> {uid, p256dh, auth}
         self.push_tests = []
+        self.feedback = []
+        self.feedback_status = 0
         self.visits = []      # (device, tag)
         self.lock = threading.Lock()
 
@@ -127,6 +129,10 @@ class H(BaseHTTPRequestHandler):
                 if any(w["email"].lower() == e.lower() for w in S.waitlist): return self.reply(409, {"code": "23505", "message": "duplicate key"})
                 S.waitlist.append({"email": e, "note": b.get("note"), "source": b.get("source")})
                 return self.reply(201)
+            if u.path == "/rest/v1/sp_feedback":
+                if S.feedback_status: return self.reply(S.feedback_status, {"message": "x"})
+                if b.get("rating") is None and not b.get("note"): return self.reply(400, {"code": "23514", "message": "check constraint"})
+                S.feedback.append(b); return self.reply(201)
             if u.path == "/rest/v1/rpc/sp_seen":
                 d = str(b.get("p_device", ""))
                 if len(d) != 36: return self.reply(400, {"code": "22P02", "message": "invalid input syntax for type uuid"})
