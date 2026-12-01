@@ -30,7 +30,7 @@ Statische Seite (GitHub Pages) plus Supabase für Konten, Abgleich und KI-Vorsch
 1. Alle Dateien im GitHub-Repository ersetzen: Add file → Upload files, dann den **Inhalt** dieses Ordners
    (alle Dateien **und Ordner**) per Drag-and-drop ins Fenster ziehen. Nicht über „choose your files“,
    sonst landen alle Dateien ohne Ordner im Hauptordner und die Willkommensseite überschreibt die App.
-2. In `sw.js` steht `const VERSION = "sp-v11";`. Bei jeder neuen Version hochzählen,
+2. In `sw.js` steht `const VERSION = "sp-v12";`. Bei jeder neuen Version hochzählen,
    damit installierte Apps die neuen Dateien laden.
 3. Die Version steht auch in `index.html` (`APP_VERSION`) und unten in den Einstellungen der App.
    So siehst du auf dem Handy, ob die neue Version angekommen ist.
@@ -115,6 +115,8 @@ Einrichten:
 1. `supabase-setup.sql` im SQL Editor ausführen.
 2. In der App anmelden, dann `/admin/` öffnen. Die Seite zeigt eine Zeile SQL mit der Nummer des eigenen Kontos.
    Diese Zeile einmal im SQL Editor ausführen und die Seite neu laden.
+
+Eingetragene Konten sehen in der App unten in den Einstellungen den Link „Betreiber-Übersicht“, alle anderen nicht.
 
 Zugriff haben nur Konten in der Tabelle `sp_admins`. Geprüft wird in der Datenbank (Funktionen `sp_admin_*`), nicht in der Seite:
 Wer die Adresse kennt, aber nicht eingetragen ist, bekommt keine Daten. Zugriff entziehen: Zeile in `sp_admins` löschen.

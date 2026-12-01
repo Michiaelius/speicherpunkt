@@ -258,7 +258,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
   const CFG = window.SP_CONFIG || {};
   const SYNC_ON = !!(CFG.url && CFG.key);
   const DAY = 86400000;
-  const APP_VERSION = "11";
+  const APP_VERSION = "12";
   const $app = document.getElementById("app");
   const $toast = document.getElementById("toast");
 
@@ -429,7 +429,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
       keepSession(await call("/auth/v1/token?grant_type=password", { method: "POST", body: { email, password } }));
     }
     await syncNow(true);
-    pushResync();
+    pushResync(); checkAdmin();
     return "ok";
   }
   function appUrl() { return location.origin + location.pathname; }
@@ -486,6 +486,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
     try { await syncNow(true); } catch {}
     if (!force && hasPending()) return "unsynced";
     try { await pushDisable(true); } catch {}
+    lsSet(ADMINKEY, null);
     try { if (session) await call("/auth/v1/logout", { method: "POST", auth: true }); } catch {}
     setPending(false);
     session = null; writeSession();
@@ -687,6 +688,21 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
       ${view.fbErr ? `<div class="error" id="fb-err">${esc(view.fbErr)} <a href="mailto:${FB_MAIL}?subject=${encodeURIComponent("Rückmeldung zu Speicherpunkt")}&body=${encodeURIComponent(view.fbText || "")}">Stattdessen per E-Mail schicken</a></div>` : ""}
       <div class="row"><button class="primary" data-action="fb-send" ${view.fbBusy ? "disabled" : ""}>Senden</button><button data-action="fb-later">Später</button><button class="ghostlink" data-action="fb-never">Nicht mehr fragen</button></div>
       <p class="hint">Anonym: Gespeichert wird nur deine Antwort, ohne Namen und ohne Konto.</p></section>`;
+  }
+
+  // ---------- Betreiber: Link zur Übersicht nur für eingetragene Konten ----------
+  // Die Datenbank entscheidet (sp_is_admin). Gemerkt wird nur, für welches Konto die Antwort Ja war.
+  const ADMINKEY = "speicherpunkt.admin";
+  function isAdmin() { return !!(session && session.user && session.user.id && lsGet(ADMINKEY) === session.user.id); }
+  async function checkAdmin() {
+    if (!SYNC_ON || !session) { lsSet(ADMINKEY, null); return; }
+    const id = session.user.id, was = isAdmin();
+    try { const yes = await call("/rest/v1/rpc/sp_is_admin", { method: "POST", auth: true, body: {} }); lsSet(ADMINKEY, yes === true ? id : null); }
+    catch (e) { if (e && e.code !== "offline") lsSet(ADMINKEY, null); }
+    if (was !== isAdmin() && view.name === "settings") { const n = $app.querySelector("nav.legal"); if (n) n.outerHTML = legalNav(); }
+  }
+  function legalNav() {
+    return `<nav class="legal" aria-label="Rechtliches">${isAdmin() ? `<a href="admin/" id="admin-link">Betreiber-Übersicht</a>` : ""}<a href="willkommen/">Über Speicherpunkt</a><a href="datenschutz.html">Datenschutz</a><a href="impressum.html">Impressum</a></nav>`;
   }
 
   // ---------- Vorschläge für Mini-Schritte ----------
@@ -1130,7 +1146,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
           <div class="row"><button class="primary" data-action="wipe-yes">Ja, alles löschen</button><button data-action="wipe-no">Abbrechen</button></div>`
         : `<div class="row"><button data-action="wipe">Alle Projekte löschen</button></div>`}
       </section></div>
-      <nav class="legal" aria-label="Rechtliches"><a href="willkommen/">Über Speicherpunkt</a><a href="datenschutz.html">Datenschutz</a><a href="impressum.html">Impressum</a></nav>
+      ${legalNav()}
       ${session ? `<p class="center"><button type="button" class="ghostlink small-link" data-action="intro-show">Kurze Einführung nochmals ansehen</button></p>` : ""}
       <p class="small center version" id="version">Speicherpunkt · Version ${APP_VERSION}</p>`;
     }
@@ -1548,6 +1564,7 @@ nav.legal a, .hint a { color: var(--muted); text-underline-offset: 3px; }
   if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => { if (e.data && typeof e.data.open === "string") syncNow().then(() => openFromPush(e.data.open), () => openFromPush(e.data.open)); });
   pushResync().then(() => { if (view.name === "home") softRender(); });
   countVisit();
+  checkAdmin();
   window.addEventListener("hashchange", () => { const l = SYNC_ON ? readAuthLink() : null; if (l) handleAuthLink(l); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { syncNow(); countVisit(); } });
   window.addEventListener("online", () => syncNow());

@@ -125,7 +125,7 @@ with sync_playwright() as p:
     pg.fill("#f-email", "ohne@example.ch"); pg.fill("#f-pass", "secret1"); pg.click("#account button[type=submit]"); pg.wait_for_timeout(700)
     pg.click("button:has-text('Einstellungen')")
     check(pg.locator("#api").count() == 0 and "Schnittstelle" not in pg.text_content("main") and "Token" not in pg.text_content("main"), "Schnittstelle noch in den Einstellungen")
-    check("Version 11" in pg.text_content("#version"), "Versionsnummer: " + pg.text_content("#version"))
+    check("Version 12" in pg.text_content("#version"), "Versionsnummer: " + pg.text_content("#version"))
     problems.extend(pg._errs); ctx.close()
 
     # 6. Kurze Einführung nach dem Erstellen eines Kontos
@@ -169,7 +169,7 @@ with sync_playwright() as p:
     check("nicht geklappt" in pg.text_content("#fb-err") and "mailto:speicherpunkt@zbinden.online" in pg.get_attribute("#fb-err a", "href") and pg.input_value("#f-fb") == "Die Erinnerung kam zu früh.", "Fehler beim Senden: Hinweis oder Text fehlt")
     S.feedback_status = 0; pg.click("[data-action=fb-send]"); pg.wait_for_timeout(400)
     fb = S.feedback[0] if S.feedback else {}
-    check(fb.get("rating") == "mittel" and fb.get("note") == "Die Erinnerung kam zu früh." and fb.get("days") == 15 and fb.get("version") == "11" and set(fb) == {"rating", "note", "days", "version"}, f"gespeicherte Antwort: {S.feedback}")
+    check(fb.get("rating") == "mittel" and fb.get("note") == "Die Erinnerung kam zu früh." and fb.get("days") == 15 and fb.get("version") == "12" and set(fb) == {"rating", "note", "days", "version"}, f"gespeicherte Antwort: {S.feedback}")
     check(pg.locator("#feedback").count() == 0 and "Danke" in pg.text_content("#toast"), "nach dem Senden nicht geschlossen")
     pg.reload(); pg.wait_for_timeout(600); check(pg.locator("#feedback").count() == 0, "Frage kommt nach dem Senden wieder")
     pg.evaluate("localStorage.removeItem('speicherpunkt.feedback')"); pg.reload(); pg.wait_for_timeout(600)
@@ -178,6 +178,23 @@ with sync_playwright() as p:
     check(pg.locator("#feedback").is_visible(), "nach Ablauf von «Später» keine zweite Frage")
     pg.click("[data-action=fb-never]"); pg.reload(); pg.wait_for_timeout(600)
     check(pg.locator("#feedback").count() == 0 and len(S.feedback) == 1, "Nicht mehr fragen wirkt nicht")
+    problems.extend(pg._errs); ctx.close()
+
+    # 8. Link zur Betreiber-Übersicht nur für eingetragene Konten
+    ctx = b.new_context(viewport={"width": 390, "height": 844}, locale="de-CH"); ctx.add_init_script(INIT)
+    pg = watch(ctx.new_page(), "adminlink"); pg.goto(BASE); pg.wait_for_timeout(300)
+    pg.click("button:has-text('Einstellungen')"); check(pg.locator("#admin-link").count() == 0, "Betreiber-Link ohne Anmeldung")
+    pg.click("text=Neues Konto erstellen"); pg.fill("#f-email", "normal@example.ch"); pg.fill("#f-pass", "secret1"); pg.click("#account button[type=submit]"); pg.wait_for_timeout(800)
+    pg.click("button:has-text('Einstellungen')"); pg.wait_for_timeout(300)
+    check(pg.locator("#admin-link").count() == 0 and pg.locator("nav.legal a").count() == 3, "Betreiber-Link für normales Konto sichtbar")
+    S.admins.add(S.users["normal@example.ch"]["id"])
+    pg.reload(); pg.wait_for_timeout(800); pg.click("button:has-text('Einstellungen')"); pg.wait_for_timeout(300)
+    check(pg.locator("#admin-link").count() == 1 and pg.get_attribute("#admin-link", "href") == "admin/", "Betreiber-Link für eingetragenes Konto fehlt")
+    S.admins.clear(); pg.reload(); pg.wait_for_timeout(800); pg.click("button:has-text('Einstellungen')"); pg.wait_for_timeout(300)
+    check(pg.locator("#admin-link").count() == 0, "Betreiber-Link bleibt nach dem Austragen")
+    S.admins.add(S.users["normal@example.ch"]["id"]); pg.reload(); pg.wait_for_timeout(800)
+    pg.click("button:has-text('Einstellungen')"); pg.click("[data-action=logout]"); pg.click("[data-action=logout-yes]"); pg.wait_for_timeout(900)
+    check(pg.locator("#admin-link").count() == 0 and pg.evaluate("localStorage.getItem('speicherpunkt.admin')") is None, "Betreiber-Link nach dem Abmelden noch da")
     problems.extend(pg._errs); ctx.close()
     b.close()
 print(json.dumps(problems, ensure_ascii=False, indent=1) if problems else "ALL OK")

@@ -1,5 +1,9 @@
 # Änderungen
 
+## Version 12 (1. Dezember 2026)
+
+- In den Einstellungen erscheint für eingetragene Betreiber-Konten der Link „Betreiber-Übersicht“. Andere Konten sehen ihn nicht.
+
 ## 1. Dezember 2026 (App bleibt Version 11)
 
 - **Übersicht für den Betreiber** unter `/admin/`: Nutzung, Wiederkehr, Zustand der Erinnerungen, Rückmeldungen, Warteliste

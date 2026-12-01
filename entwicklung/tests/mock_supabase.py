@@ -26,6 +26,7 @@ class Store:
         self.push_subs = {}   # endpoint -> {uid, p256dh, auth}
         self.push_tests = []
         self.feedback = []
+        self.admins = set()   # uid der Betreiber-Konten
         self.feedback_status = 0
         self.visits = []      # (device, tag)
         self.lock = threading.Lock()
@@ -133,6 +134,10 @@ class H(BaseHTTPRequestHandler):
                 if S.feedback_status: return self.reply(S.feedback_status, {"message": "x"})
                 if b.get("rating") is None and not b.get("note"): return self.reply(400, {"code": "23514", "message": "check constraint"})
                 S.feedback.append(b); return self.reply(201)
+            if u.path == "/rest/v1/rpc/sp_is_admin":
+                uid = self.uid()
+                if not uid: return self.reply(401, {"message": "JWT expired"})
+                return self.reply(200, uid in S.admins)
             if u.path == "/rest/v1/rpc/sp_seen":
                 d = str(b.get("p_device", ""))
                 if len(d) != 36: return self.reply(400, {"code": "22P02", "message": "invalid input syntax for type uuid"})
