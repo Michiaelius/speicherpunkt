@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1. Dezember 2026, abends (App bleibt Version 12)
+
+- **Erinnerungen:** Der Aufruf der Funktion `push` darf jetzt 25 statt 5 Sekunden dauern. Vorher meldete die Datenbank
+  bei mehreren Geräten oder einem Kaltstart eine Zeitüberschreitung, obwohl die Funktion weiterlief.
+- **Betreiber-Übersicht:** E-Mail schreiben, Link zum Zurücksetzen des Passworts schicken, kurze Nachricht als Mitteilung,
+  Konto sperren und entsperren, Konto löschen (mit Eintippen der Adresse). Die Ampel bewertet nur noch den letzten Aufruf.
+
 ## Version 12 (1. Dezember 2026)
 
 - In den Einstellungen erscheint für eingetragene Betreiber-Konten der Link „Betreiber-Übersicht“. Andere Konten sehen ihn nicht.

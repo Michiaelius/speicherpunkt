@@ -88,7 +88,7 @@ async function send(item, keys) {
   } catch { return "gone"; }
   try {
     const r = await fetch(item.endpoint, {
-      method: "POST", body, signal: AbortSignal.timeout(10000),
+      method: "POST", body, signal: AbortSignal.timeout(8000),
       headers: { Authorization: await vapid(item.endpoint, keys), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "normal" },
     });
     if (r.status >= 200 && r.status < 300) return "ok";

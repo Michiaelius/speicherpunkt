@@ -108,8 +108,10 @@ Gezählt wird anonym (zufällige Gerätenummer und Datum, höchstens einmal pro 
 ## Übersicht für den Betreiber
 
 Unter **speicherpunkt.zbinden.space/admin/**: Nutzung (Konten, Geräte pro Tag), Wiederkehr, Zustand der Erinnerungen,
-Rückmeldungen, Warteliste, neueste Konten und Support-Werkzeuge (Konto nachschlagen, Probe-Mitteilung an ein Konto,
-Zeitplan sofort auslösen). Die Seite zeigt technische Angaben, nie den Inhalt von Projekten.
+Rückmeldungen, Warteliste, neueste Konten und Support-Werkzeuge: Konto nachschlagen, E-Mail schreiben, Link zum Zurücksetzen
+des Passworts schicken, kurze Nachricht oder Probe als Mitteilung aufs Gerät, Konto sperren und entsperren, Konto löschen,
+Zeitplan sofort auslösen. Ein Passwort direkt setzen kann die Übersicht bewusst nicht: Die Person wählt es über den Link selbst.
+Betreiber-Konten lassen sich in der Übersicht weder sperren noch löschen. Die Seite zeigt technische Angaben, nie den Inhalt von Projekten.
 
 Einrichten:
 1. `supabase-setup.sql` im SQL Editor ausführen.

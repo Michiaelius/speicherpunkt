@@ -130,6 +130,7 @@ create table if not exists public.sp_push_subs (
 );
 create index if not exists sp_push_subs_user_idx on public.sp_push_subs (user_id);
 alter table public.sp_push_subs add column if not exists test_at timestamptz;   -- gesetzt, wenn eine Probe-Mitteilung gewünscht ist
+alter table public.sp_push_subs add column if not exists msg text check (msg is null or char_length(msg) <= 200);   -- Nachricht vom Betreiber
 -- Was schon verschickt wurde, damit jede Erinnerung pro Gerät nur einmal kommt.
 create table if not exists public.sp_push_sent (
   sub_id     uuid not null references public.sp_push_subs (id) on delete cascade,
@@ -233,10 +234,12 @@ begin
            'project', d.pid, 'remind', d.rat, 'name', d.name, 'next', d.next)), '[]'::jsonb) into res
   from due d join ins i on i.sub_id = d.sub_id and i.project_id = d.pid and i.remind_at = d.rat;
   -- Probe-Mitteilungen (aus den Einstellungen der App angefordert)
-  with t as (update public.sp_push_subs set test_at = null where test_at is not null returning id, endpoint, p256dh, auth)
-  select res || coalesce(jsonb_agg(jsonb_build_object('sub', t.id, 'endpoint', t.endpoint, 'p256dh', t.p256dh, 'auth', t.auth,
-           'project', '', 'remind', 0, 'name', 'Speicherpunkt', 'text', 'Das ist eine Probe. So meldet sich die App, wenn eine Erinnerung fällig ist.')), '[]'::jsonb) into res
-  from t;
+  with pick as (select id, endpoint, p256dh, auth, msg from public.sp_push_subs where test_at is not null or msg is not null for update),
+       upd as (update public.sp_push_subs s set test_at = null, msg = null from pick where s.id = pick.id returning s.id)
+  select res || coalesce(jsonb_agg(jsonb_build_object('sub', pick.id, 'endpoint', pick.endpoint, 'p256dh', pick.p256dh, 'auth', pick.auth,
+           'project', '', 'remind', 0, 'name', 'Speicherpunkt',
+           'text', coalesce(pick.msg, 'Das ist eine Probe. So meldet sich die App, wenn eine Erinnerung fällig ist.'))), '[]'::jsonb) into res
+  from pick join upd on upd.id = pick.id;
   return jsonb_build_object('status', 200, 'keys', jsonb_build_object('pub', k.pub, 'priv', k.priv), 'due', res);
 end $$;
 
@@ -282,7 +285,8 @@ begin
   perform net.http_post(
     url := 'https://satqwruqmwgcflcggbul.supabase.co/functions/v1/push',
     body := jsonb_build_object('nonce', n),
-    headers := '{"Content-Type": "application/json"}'::jsonb);
+    headers := '{"Content-Type": "application/json"}'::jsonb,
+    timeout_milliseconds := 25000);   -- Standard wären 5 Sekunden; das reicht bei mehreren Geräten oder Kaltstart nicht immer
 end $$;
 
 revoke all on function public.sp_push_public_key()                 from public, anon;
@@ -444,7 +448,7 @@ as $$
 declare u record; st record; ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint; n_proj int := 0; n_saves int := 0; n_rem int := 0;
 begin
   perform public.sp_admin_guard();
-  select id, email, created_at, email_confirmed_at, last_sign_in_at into u from auth.users where lower(email) = lower(trim(p_email)) limit 1;
+  select id, email, created_at, email_confirmed_at, last_sign_in_at, banned_until into u from auth.users where lower(email) = lower(trim(p_email)) limit 1;
   if not found then return jsonb_build_object('gefunden', false); end if;
   select data, updated_at, rev into st from public.sp_state where user_id = u.id;
   if found and jsonb_typeof(st.data -> 'projects') = 'array' then
@@ -453,8 +457,9 @@ begin
       into n_proj, n_saves, n_rem from jsonb_array_elements(st.data -> 'projects') p;
   end if;
   return jsonb_build_object('gefunden', true, 'id', u.id, 'email', u.email, 'erstellt', u.created_at, 'bestaetigt', u.email_confirmed_at is not null,
-    'letzte_anmeldung', u.last_sign_in_at, 'projekte', n_proj, 'speicherpunkte', n_saves, 'erinnerungen_offen', n_rem,
-    'zuletzt_geaendert', case when st.updated_at > 0 then to_timestamp(st.updated_at / 1000.0) end, 'aenderungen', st.rev,
+    'letzte_anmeldung', u.last_sign_in_at, 'gesperrt', coalesce(u.banned_until > now(), false),
+    'betreiber', exists (select 1 from public.sp_admins a where a.user_id = u.id), 'projekte', n_proj, 'speicherpunkte', n_saves, 'erinnerungen_offen', n_rem,
+    'zuletzt_geaendert', case when st.updated_at > 946684800000 then to_timestamp(st.updated_at / 1000.0) end, 'aenderungen', st.rev,
     'datenmenge_kb', case when st.data is not null then round(octet_length(st.data::text) / 1024.0, 1) end,
     'geraete', (select count(*) from public.sp_push_subs s where s.user_id = u.id),
     'mitteilungen_3_tage', (select count(*) from public.sp_push_sent t join public.sp_push_subs s on s.id = t.sub_id where s.user_id = u.id),
@@ -475,6 +480,53 @@ begin
   return n;
 end $$;
 
+-- Support: kurze Nachricht als Mitteilung an alle Geräte eines Kontos (nur wenn dort Erinnerungen eingeschaltet sind).
+create or replace function public.sp_admin_push_message(p_user uuid, p_text text)
+returns int language plpgsql security definer set search_path = public
+as $$
+declare n int; t text := trim(coalesce(p_text, ''));
+begin
+  perform public.sp_admin_guard();
+  if char_length(t) not between 1 and 200 then raise exception 'Nachricht muss 1 bis 200 Zeichen lang sein' using errcode = '22023'; end if;
+  update public.sp_push_subs set msg = t where user_id = p_user;
+  get diagnostics n = row_count;
+  if n > 0 then begin perform public.sp_push_tick(); exception when others then null; end; end if;
+  return n;
+end $$;
+
+-- Support: Konto sperren oder entsperren. Gesperrte Konten können sich nicht mehr anmelden; offene Anmeldungen enden.
+-- Die Daten bleiben erhalten. Das eigene Konto und andere Betreiber lassen sich nicht sperren.
+create or replace function public.sp_admin_lock(p_user uuid, p_lock boolean)
+returns boolean language plpgsql security definer set search_path = public
+as $$
+begin
+  perform public.sp_admin_guard();
+  if p_user = auth.uid() or exists (select 1 from public.sp_admins where user_id = p_user) then
+    raise exception 'Betreiber-Konten lassen sich hier nicht sperren' using errcode = '22023';
+  end if;
+  update auth.users set banned_until = case when p_lock then now() + interval '100 years' else null end where id = p_user;
+  if not found then return false; end if;
+  if p_lock then
+    begin execute 'delete from auth.sessions where user_id = $1' using p_user; exception when others then null; end;
+    delete from public.sp_push_subs where user_id = p_user;
+  end if;
+  return true;
+end $$;
+
+-- Support: Konto mit allen Projekten endgültig löschen (z. B. auf Wunsch der Person). Zur Sicherheit muss die
+-- E-Mail-Adresse mitgegeben werden und zur Nummer passen. Das eigene Konto und andere Betreiber sind ausgenommen.
+create or replace function public.sp_admin_delete_user(p_user uuid, p_email text)
+returns boolean language plpgsql security definer set search_path = public
+as $$
+begin
+  perform public.sp_admin_guard();
+  if p_user = auth.uid() or exists (select 1 from public.sp_admins where user_id = p_user) then
+    raise exception 'Betreiber-Konten lassen sich hier nicht löschen' using errcode = '22023';
+  end if;
+  delete from auth.users where id = p_user and lower(email) = lower(trim(coalesce(p_email, '')));
+  return found;
+end $$;
+
 -- Support: Zeitplan sofort auslösen (statt bis zu 5 Minuten zu warten).
 create or replace function public.sp_admin_tick()
 returns text language plpgsql security definer set search_path = public
@@ -491,6 +543,12 @@ revoke all on function public.sp_admin_overview()        from public, anon;
 revoke all on function public.sp_admin_user(text)        from public, anon;
 revoke all on function public.sp_admin_push_test(uuid)   from public, anon;
 revoke all on function public.sp_admin_tick()            from public, anon;
+revoke all on function public.sp_admin_push_message(uuid, text) from public, anon;
+revoke all on function public.sp_admin_lock(uuid, boolean)      from public, anon;
+revoke all on function public.sp_admin_delete_user(uuid, text)  from public, anon;
+grant execute on function public.sp_admin_push_message(uuid, text) to authenticated;
+grant execute on function public.sp_admin_lock(uuid, boolean)      to authenticated;
+grant execute on function public.sp_admin_delete_user(uuid, text)  to authenticated;
 grant execute on function public.sp_is_admin()            to authenticated;
 grant execute on function public.sp_admin_overview()      to authenticated;
 grant execute on function public.sp_admin_user(text)      to authenticated;

@@ -60,6 +60,7 @@ class Local:
         self.refresh = {}         # refresh -> (uid, email)
         self.after_state_get = None   # Testhaken: läuft nach dem Lesen von sp_state, bevor die App die Antwort bekommt (z. B. ein zweites Gerät schreibt)
         self.calls = []
+        self.recover = []         # angeforderte E-Mails zum Zurücksetzen
         self.expires_in = 3600
 
     # ---------- Postgres ----------
@@ -198,6 +199,7 @@ def _gateway(L):
                 if gt == "password":
                     e = b.get("email", "").lower(); usr = L.users.get(e)
                     if not usr or usr["password"] != b.get("password"): return self.reply(400, {"error_code": "invalid_credentials", "msg": "Invalid login credentials"})
+                    if L.psql("select coalesce(banned_until > now(), false) from auth.users where id = '%s'" % usr["id"]) == "t": return self.reply(400, {"error_code": "user_banned", "msg": "User is banned"})
                     return self.reply(200, L.session(usr["id"], e))
                 if gt == "refresh_token":
                     t = L.refresh.pop(b.get("refresh_token"), None)
@@ -208,6 +210,8 @@ def _gateway(L):
                 if not uid: return self.reply(401, {"msg": "invalid JWT"})
                 email = next((k for k, v in L.users.items() if v["id"] == uid), "")
                 return self.reply(200, {"id": uid, "email": email})
+            if p == "/auth/v1/recover":
+                L.recover.append({"email": b.get("email"), "redirect_to": q.get("redirect_to", [""])[0]}); return self.reply(200, {})
             if p == "/auth/v1/logout": return self.reply(204)
             self.reply(404, {"message": "not found"})
 

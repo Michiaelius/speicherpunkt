@@ -44,3 +44,7 @@ pre { background: var(--paper); border: 1px solid var(--line); border-radius: 12
 .err { color: var(--terra); font-size: .9rem; }
 .fbtext { font-family: var(--font-serif); font-size: 1rem; }
 a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+h3 { font-size: 1.05rem; margin-top: 6px; }
+button.danger { background: var(--terra); border-color: var(--terra); color: #fff; font-weight: 600; }
+input:disabled { opacity: .5; }
+#found { display: flex; flex-direction: column; gap: 12px; }

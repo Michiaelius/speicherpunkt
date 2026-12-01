@@ -77,8 +77,10 @@
   function pushStatus(p) {
     if (!p.schluessel) return status("bad", "Der Zeitplan ist noch nie durchgelaufen. Prüfe, ob die Edge Function «push» angelegt ist und supabase-setup.sql «Zeitplan aktiv» gemeldet hat.");
     const last = Date.parse(p.letzter_lauf), calls = p.aufrufe || [];
-    const bad = calls.find(c => c.zeitueberschreitung || (c.status && c.status >= 400) || (!c.status && c.meldung));
-    if (bad) return status("bad", "Der letzte Aufruf der Funktion «push» ist fehlgeschlagen (" + (bad.status || "keine Antwort") + (bad.meldung ? ": " + bad.meldung : "") + ").");
+    const isBad = c => c.zeitueberschreitung || (c.status && c.status >= 400) || (!c.status && c.meldung);
+    const c0 = calls[0];
+    if (c0 && isBad(c0)) return status("bad", "Der letzte Aufruf der Funktion «push» (" + when(c0.zeit) + ") ist fehlgeschlagen: " + (c0.zeitueberschreitung ? "Die Funktion hat nicht rechtzeitig geantwortet." : (c0.status || "keine Antwort") + (c0.meldung ? ", " + c0.meldung : "")));
+    if (calls.slice(1).some(isBad)) return status("warn", "Der letzte Aufruf hat geklappt, ein früherer in den letzten Stunden nicht. Einzelheiten unter «Letzte Läufe und Aufrufe».");
     if (!p.geraete) return status("ok", "Eingerichtet. Noch kein Gerät hat Erinnerungen eingeschaltet, deshalb läuft der Versand nicht.");
     if (!isFinite(last) || Date.now() - last > 15 * 60000) return status("warn", "Der letzte Lauf war " + ago(p.letzter_lauf) + ". Erwartet wird alle 5 Minuten.");
     return status("ok", "Läuft. Letzter Lauf " + ago(p.letzter_lauf) + ".");
@@ -127,13 +129,24 @@
     if (found.err) return `<p class="err">${esc(found.err)}</p>`;
     const u = found.u;
     if (!u.gefunden) return `<p class="note" id="nf">Kein Konto mit dieser Adresse.</p>`;
-    const rows = [["E-Mail", u.email], ["Erstellt", when(u.erstellt)], ["Adresse bestätigt", u.bestaetigt ? "ja" : "nein"], ["Letzte Anmeldung", u.letzte_anmeldung ? when(u.letzte_anmeldung) : "–"],
+    const rows = [["E-Mail", u.email], ["Erstellt", when(u.erstellt)], ["Adresse bestätigt", u.bestaetigt ? "ja" : "nein"], ["Gesperrt", u.gesperrt ? "ja" : "nein"], ["Letzte Anmeldung", u.letzte_anmeldung ? when(u.letzte_anmeldung) : "–"],
       ["Projekte", num(u.projekte)], ["Speicherpunkte", num(u.speicherpunkte)], ["Erinnerungen geplant", num(u.erinnerungen_offen)],
       ["Zuletzt abgeglichen", u.zuletzt_geaendert ? when(u.zuletzt_geaendert) + " (" + ago(u.zuletzt_geaendert) + ")" : "noch nie"], ["Datenmenge", u.datenmenge_kb == null ? "–" : num(u.datenmenge_kb) + " KB"],
       ["Geräte mit Erinnerungen", num(u.geraete)], ["Mitteilungen in 3 Tagen", num(u.mitteilungen_3_tage)], ["Letzte Mitteilung", u.letzte_mitteilung ? when(u.letzte_mitteilung) : "–"], ["KI-Vorschläge heute", num(u.vorschlaege_heute)]];
+    const mail = "mailto:" + encodeURIComponent(u.email) + "?subject=" + encodeURIComponent("Speicherpunkt");
     return `<dl id="user">${rows.map(r => `<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join("")}</dl>
-      <div class="row"><button id="probe" ${u.geraete ? "" : "disabled"}>Probe-Mitteilung an dieses Konto</button></div>
-      ${u.geraete ? "" : `<p class="note">Dieses Konto hat auf keinem Gerät Erinnerungen eingeschaltet.</p>`}`;
+      <h3>Kontakt</h3>
+      <div class="row"><a class="btn" id="mail" href="${esc(mail)}">E-Mail schreiben</a><button id="reset">Link zum Zurücksetzen des Passworts schicken</button></div>
+      <label for="m">Kurze Nachricht als Mitteilung aufs Gerät (höchstens 200 Zeichen)</label>
+      <div class="row"><input type="text" id="m" maxlength="200" ${u.geraete ? "" : "disabled"}><button id="sendmsg" ${u.geraete ? "" : "disabled"}>Senden</button><button id="probe" ${u.geraete ? "" : "disabled"}>Probe-Mitteilung</button></div>
+      ${u.geraete ? "" : `<p class="note">Dieses Konto hat auf keinem Gerät Erinnerungen eingeschaltet. Mitteilungen gehen deshalb nicht, E-Mail schon.</p>`}
+      ${u.betreiber ? `<p class="note" id="isadmin">Das ist ein Betreiber-Konto. Sperren und Löschen geht hier nicht.</p>` : `<h3>Konto</h3>
+      <div class="row"><button id="lock">${u.gesperrt ? "Konto entsperren" : "Konto sperren"}</button></div>
+      <p class="note">${u.gesperrt ? "Gesperrt: Die Person kann sich nicht anmelden. Ihre Projekte sind noch da." : "Sperren: Die Person kann sich nicht mehr anmelden, ihre Projekte bleiben erhalten. Lässt sich rückgängig machen."}</p>
+      <details id="del-box"><summary>Konto endgültig löschen</summary>
+        <p class="note">Löscht das Konto mit allen Projekten, auf allen Geräten. Das lässt sich nicht rückgängig machen. Gedacht für den Fall, dass die Person das wünscht.</p>
+        <label for="delmail">Zur Bestätigung die E-Mail-Adresse des Kontos eintippen</label>
+        <div class="row"><input type="text" id="delmail" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="del" class="danger">Endgültig löschen</button></div></details>`}`;
   }
   function gate(title, html) { $main.innerHTML = `<h1>${title}</h1><section class="sec">${html}</section>`; }
 
@@ -161,6 +174,29 @@
       b.disabled = true;
       try { const r = await rpc("sp_admin_tick"); await new Promise(res => setTimeout(res, 2500)); load("Zeitplan: " + r + "."); } catch (err) { msg = "Auslösen hat nicht geklappt (" + err.message + ")."; render(); }
     } else if (b.id === "find") find();
+    else if (found && found.u && ["reset", "sendmsg", "lock", "del"].includes(b.id)) {
+      const u = found.u; b.disabled = true;
+      try {
+        if (b.id === "reset") {
+          const r = await fetch(CFG.url + "/auth/v1/recover?redirect_to=" + encodeURIComponent(new URL("../", location.href).href), { method: "POST", headers: { apikey: CFG.key, "Content-Type": "application/json" }, body: JSON.stringify({ email: u.email }) });
+          msg = r.ok ? "E-Mail zum Zurücksetzen an " + u.email + " verschickt. Die Person setzt ihr neues Passwort selbst." : r.status === 429 ? "Zu viele E-Mails in kurzer Zeit. Versuch es später nochmals." : "Versand hat nicht geklappt (HTTP " + r.status + ").";
+        } else if (b.id === "sendmsg") {
+          const t = (document.getElementById("m").value || "").trim();
+          if (!t) { b.disabled = false; return; }
+          const n = await rpc("sp_admin_push_message", { p_user: u.id, p_text: t }); msg = n ? "Nachricht an " + n + (n === 1 ? " Gerät" : " Geräte") + " unterwegs." : "Kein Gerät angemeldet.";
+        } else if (b.id === "lock") {
+          await rpc("sp_admin_lock", { p_user: u.id, p_lock: !u.gesperrt }); msg = u.gesperrt ? "Konto entsperrt." : "Konto gesperrt. Offene Anmeldungen enden spätestens nach einer Stunde.";
+          found = { q: u.email, u: await rpc("sp_admin_user", { p_email: u.email }) };
+        } else {
+          const typed = (document.getElementById("delmail").value || "").trim().toLowerCase();
+          if (typed !== String(u.email).toLowerCase()) { msg = "Die eingetippte Adresse stimmt nicht mit dem Konto überein. Nichts gelöscht."; render(); window.scrollTo(0, 0); return; }
+          const ok = await rpc("sp_admin_delete_user", { p_user: u.id, p_email: typed });
+          msg = ok ? "Konto " + u.email + " ist gelöscht." : "Nichts gelöscht (Konto nicht gefunden).";
+          if (ok) { found = null; return load(msg); }
+        }
+      } catch (err) { msg = "Das hat nicht geklappt (" + err.message + ")."; }
+      render(); window.scrollTo(0, 0);
+    }
     else if (b.id === "probe" && found && found.u) {
       b.disabled = true;
       try { const n = await rpc("sp_admin_push_test", { p_user: found.u.id }); msg = n ? "Probe-Mitteilung an " + n + (n === 1 ? " Gerät" : " Geräte") + " unterwegs." : "Kein Gerät angemeldet."; }
