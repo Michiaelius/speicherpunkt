@@ -65,21 +65,22 @@ db.due = [
 ];
 r = await call({ nonce: NONCE });
 t("zwei Mitteilungen gesendet", r.status === 200 && r.j.gesendet === 2 && sent.length === 2 && db.reports.length === 0, r);
-const s0 = sent[0], h = s0.opts.headers;
+const to = part => sent.find(x => x.url.includes(part));
+const s0 = to("fcm.googleapis.com"), sB = to("push.apple.com"), h = s0.opts.headers;
 t("Kopfzeilen", h["Content-Encoding"] === "aes128gcm" && h.TTL === "86400" && s0.opts.method === "POST" && /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=/.test(h.Authorization), h);
 const d0 = decrypt(A, Buffer.from(s0.opts.body)), m0 = JSON.parse(d0.text);
 t("Gerät A kann entschlüsseln (RFC 8291)", d0.rs === 4096 && d0.idlen === 65 && d0.pad === 2 && m0.t === "Steuererklärung 🌱" && m0.b === "Nächster Schritt: Lohnausweis im Ordner suchen" && m0.p === "p1", d0);
-const m1 = JSON.parse(decrypt(B, Buffer.from(sent[1].opts.body)).text);
+const m1 = JSON.parse(decrypt(B, Buffer.from(sB.opts.body)).text);
 t("ohne Schritt: neutraler Text", m1.t === "Gartenhaus" && m1.b === "Dein nächster Schritt wartet." && m1.p === "p2", m1);
 let wrong = false; try { decrypt(C, Buffer.from(s0.opts.body)); } catch { wrong = true; } t("fremdes Gerät kann nicht entschlüsseln", wrong);
-t("jede Mitteilung anders verschlüsselt", Buffer.compare(Buffer.from(s0.opts.body).subarray(0, 16), Buffer.from(sent[1].opts.body).subarray(0, 16)) !== 0);
+t("jede Mitteilung anders verschlüsselt", Buffer.compare(Buffer.from(s0.opts.body).subarray(0, 16), Buffer.from(sB.opts.body).subarray(0, 16)) !== 0);
 // VAPID prüfen
 const [jh, jp, js] = h.Authorization.match(/t=([^,]+)/)[1].split("."); const claims = JSON.parse(b64ud(jp)); const k = h.Authorization.match(/k=(.+)$/)[1];
 const pubKey = nc.createPublicKey({ key: { kty: "EC", crv: "P-256", x: b64u(pubRaw.subarray(1, 33)), y: b64u(pubRaw.subarray(33)) }, format: "jwk" });
 t("Unterschrift gültig", nc.verify("sha256", Buffer.from(jh + "." + jp), { key: pubKey, dsaEncoding: "ieee-p1363" }, b64ud(js)) && JSON.parse(b64ud(jh)).alg === "ES256");
 const now = Math.floor(Date.now() / 1000);
 t("Angaben im Ausweis", claims.aud === "https://fcm.googleapis.com" && claims.sub.startsWith("mailto:") && claims.exp > now + 3600 && claims.exp <= now + 24 * 3600 && k === db.keys.pub, claims);
-t("Apple bekommt eigene Adresse im Ausweis", JSON.parse(b64ud(sent[1].opts.headers.Authorization.match(/t=([^,]+)/)[1].split(".")[1])).aud === "https://web.push.apple.com");
+t("Apple bekommt eigene Adresse im Ausweis", JSON.parse(b64ud(sB.opts.headers.Authorization.match(/t=([^,]+)/)[1].split(".")[1])).aud === "https://web.push.apple.com");
 
 // Fehlerfälle
 sent.length = 0;
