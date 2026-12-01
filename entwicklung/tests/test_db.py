@@ -169,6 +169,38 @@ try:
     rows = L.psql("select startwoche || ':' || geraete || ':' || zurueck_in_woche_1 || ':' || zurueck_in_woche_2 || ':' || zurueck_spaeter from sp_wiederkehr order by startwoche").split("\n")
     check(rows == ["2026-11-02:3:1:1:1", "2026-11-09:1:1:0:0"], f"D Auswertung Wiederkehr: {rows}")
 
+    # ================= E: Übersicht für den Betreiber (Datenbank) =================
+    for fn, args in (("sp_admin_overview", {}), ("sp_admin_user", {"p_email": "partnerin@example.ch"}), ("sp_admin_push_test", {"p_user": WID}), ("sp_admin_tick", {})):
+        st, j = rest("POST", f"/rpc/{fn}", args); check(st in (401, 403), f"E {fn} ohne Anmeldung ({st})")
+        st, j = rest("POST", f"/rpc/{fn}", args, jwt=W); check(st == 403, f"E {fn} für normales Konto ({st} {j})")
+    st, j = rest("POST", "/rpc/sp_admin_guard", {}, jwt=W); check(st in (401, 403, 404), f"E guard von aussen ({st})")
+    st, j = rest("GET", "/sp_admins?select=*", jwt=W); check(st in (401, 403), f"E sp_admins lesbar ({st})")
+    st, j = rest("POST", "/sp_admins", {"user_id": WID}, jwt=W); check(st in (401, 403) and L.psql("select count(*) from sp_admins") == "0", f"E normales Konto kann sich nicht selbst eintragen ({st})")
+    st, j = rest("POST", "/rpc/sp_is_admin", {}, jwt=M); check(j is False, f"E vor dem Eintragen kein Betreiber: {j}")
+    L.psql(f"insert into sp_admins (user_id) values ('{MID}')")
+    st, j = rest("POST", "/rpc/sp_is_admin", {}, jwt=M); check(j is True, f"E nach dem Eintragen Betreiber: {j}")
+    rest("POST", "/sp_waitlist", {"email": "wartend@example.ch", "note": "Dranbleiben", "source": "test"}, prefer="return=minimal")
+    st, ov = rest("POST", "/rpc/sp_admin_overview", {}, jwt=M)
+    check(st == 200 and set(ov) >= {"stand", "konten", "daten", "push", "zaehlung", "warteliste", "feedback", "neueste_konten", "vorschlaege", "datenbank_mb"}, f"E Übersicht: {st} {str(ov)[:300]}")
+    if st == 200:
+        check(ov["konten"]["total"] == int(L.psql("select count(*) from auth.users")) == 2, f"E Konten: {ov['konten']}")
+        check(ov["daten"]["projekte"] == 1 and ov["daten"]["konten_mit_projekt"] == 1 and ov["daten"]["speicherpunkte"] == 2, f"E Projekte: {ov['daten']}")
+        check(len(ov["zaehlung"]["tage"]) == 14 and ov["zaehlung"]["geraete_total"] == 4 and len(ov["zaehlung"]["wiederkehr"]) == 2, f"E Zählung: {ov['zaehlung']}")
+        check(ov["feedback"]["total"] == 2 and ov["feedback"]["gut"] == 1 and ov["feedback"]["eintraege"][0]["text"] in ("Hilft mir", "Nur Text"), f"E Rückmeldungen: {ov['feedback']}")
+        check(ov["warteliste"]["total"] == 1 and ov["warteliste"]["eintraege"][0]["email"] == "wartend@example.ch", f"E Warteliste: {ov['warteliste']}")
+        check(ov["push"]["schluessel"] is False and ov["push"]["zeitplan"] is None and ov["push"]["geraete"] == 0, f"E Push: {ov['push']}")
+        check({k["email"] for k in ov["neueste_konten"]} == {"michael@example.ch", "partnerin@example.ch"}, f"E neueste Konten: {ov['neueste_konten']}")
+        check("Von der Partnerin" not in json.dumps(ov) and "Schritt von" not in json.dumps(ov), "E Übersicht enthält Projektinhalte")
+    st, j = rest("POST", "/rpc/sp_admin_user", {"p_email": " Partnerin@Example.ch "}, jwt=M)
+    check(st == 200 and j.get("gefunden") and j["id"] == WID and j["projekte"] == 1 and j["speicherpunkte"] == 2 and j["geraete"] == 0, f"E Konto nachschlagen: {st} {j}")
+    check("Von der Partnerin" not in json.dumps(j), "E Konto-Angaben enthalten Projektinhalte")
+    st, j = rest("POST", "/rpc/sp_admin_user", {"p_email": "niemand@example.ch"}, jwt=M); check(j == {"gefunden": False}, f"E unbekanntes Konto: {j}")
+    st, j = rest("POST", "/rpc/sp_admin_push_test", {"p_user": WID}, jwt=M); check(j == 0, f"E Probe ohne Gerät: {j}")
+    rest("POST", "/rpc/sp_push_subscribe", {"p_endpoint": EP, **KEYS}, jwt=W); L.psql("truncate net.calls")
+    st, j = rest("POST", "/rpc/sp_admin_push_test", {"p_user": WID}, jwt=M)
+    check(j == 1 and L.psql("select count(*) from net.calls") == "1" and L.psql("select count(*) from sp_push_subs where test_at is not null") == "1", f"E Probe an ein Konto: {j}")
+    st, j = rest("POST", "/rpc/sp_admin_tick", {}, jwt=M); check(j == "ausgelöst", f"E Zeitplan auslösen: {j}")
+
     # ================= C: Abgleich in der App =================
     class Q(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a): pass
@@ -176,7 +208,8 @@ try:
     threading.Thread(target=web.serve_forever, daemon=True).start()
     URL = f"http://127.0.0.1:{web.server_address[1]}/index.html"
     idx = SITE / "index.html"
-    idx.write_text(idx.read_text(encoding="utf-8").replace("connect-src 'self' https://satqwruqmwgcflcggbul.supabase.co", "connect-src 'self' " + L.url), encoding="utf-8")
+    for idx in (SITE / "index.html", SITE / "admin" / "index.html"):
+        idx.write_text(idx.read_text(encoding="utf-8").replace("connect-src 'self' https://satqwruqmwgcflcggbul.supabase.co", "connect-src 'self' " + L.url), encoding="utf-8")
     INIT = "window.SP_CONFIG = { url: %s, key: %s };" % (json.dumps(L.url), json.dumps(Lm.KEY))
 
     def db_state():
@@ -203,6 +236,37 @@ try:
         def new_project(pg, name, step, wait=2200):
             pg.click("text=+ Neues Projekt"); pg.fill("#f-name", name); pg.fill("#f-next", step)
             pg.click("form[data-form=save] button[type=submit]"); pg.wait_for_timeout(wait)
+
+        # ---- E: Übersichtsseite im Browser ----
+        ADMIN = URL.replace("index.html", "admin/")
+        ctxa, ad = device("admin")
+        ad.goto(ADMIN); ad.wait_for_timeout(500)
+        check("anmelden" in ad.text_content("main") and ad.locator(".tile").count() == 0, "E Seite ohne Anmeldung: " + ad.text_content("main")[:120])
+        ad.goto(URL); ad.wait_for_timeout(300); login(ad, "partnerin@example.ch", "geheim456")
+        ad.goto(ADMIN); ad.wait_for_timeout(700)
+        check(ad.locator("#noadmin").count() == 1 and WID in ad.text_content("#sql") and ad.locator(".tile").count() == 0, "E Seite für normales Konto: " + ad.text_content("main")[:200])
+        ad.goto(URL); ad.wait_for_timeout(300); ad.click("button:has-text('Einstellungen')"); ad.click("[data-action=logout]"); ad.click("[data-action=logout-yes]"); ad.wait_for_timeout(900)
+        ad.fill("#f-email", "michael@example.ch"); ad.fill("#f-pass", "geheim123"); ad.click("#account button[type=submit]"); ad.wait_for_timeout(900)
+        ad.goto(ADMIN); ad.wait_for_timeout(900)
+        t = ad.text_content("main")
+        check(ad.locator("#tiles-nutzung .tile").count() == 6 and "Kommen sie wieder?" in t and "wartend@example.ch" in t and "Hilft mir" in t, "E Übersicht im Browser: " + t[:300])
+        check(ad.locator(".chart svg").count() == 1 and ad.locator(".chart svg title").count() == 14, f"E Diagramm: {ad.locator('.chart svg title').count()} Tage")
+        check("Problem" in ad.text_content("#push-status") or "Hinweis" in ad.text_content("#push-status") or "In Ordnung" in ad.text_content("#push-status"), "E Status der Erinnerungen fehlt")
+        check(not ad.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1"), "E Seite sprengt die Breite auf dem Handy")
+        ad.screenshot(path=str(OUT / "admin_handy.png"), full_page=True)
+        ad.fill("#q", "partnerin@example.ch"); ad.click("#find"); ad.wait_for_timeout(500)
+        check("partnerin@example.ch" in ad.text_content("#user") and "Von der Partnerin" not in ad.text_content("main") and ad.locator("#probe").is_enabled(), "E Konto nachschlagen im Browser: " + ad.text_content("#found")[:200])
+        L.psql("truncate net.calls"); ad.click("#probe"); ad.wait_for_timeout(600)
+        check("1 Gerät" in ad.text_content("#msg") and L.psql("select count(*) from net.calls") == "1", "E Probe aus der Übersicht: " + ad.text_content("main")[:200])
+        ad.fill("#q", "niemand@example.ch"); ad.press("#q", "Enter"); ad.wait_for_timeout(400); check(ad.locator("#nf").count() == 1, "E unbekanntes Konto im Browser")
+        ad.evaluate("() => { const s = JSON.parse(localStorage.getItem('speicherpunkt.session')); s.expires_at = 0; localStorage.setItem('speicherpunkt.session', JSON.stringify(s)); }")
+        ad.reload(); ad.wait_for_timeout(900)
+        check(ad.locator("#tiles-nutzung .tile").count() == 6 and ad.evaluate("JSON.parse(localStorage.getItem('speicherpunkt.session')).expires_at > Date.now()"), "E abgelaufene Anmeldung wird nicht erneuert")
+        ad.click("#tick"); ad.wait_for_timeout(3400); check("ausgelöst" in ad.text_content("#msg"), "E Zeitplan auslösen im Browser: " + ad.text_content("main")[:200])
+        ctxd, add = device("admin-pc", mobile=False, dark=True)
+        add.goto(URL); add.wait_for_timeout(300); login(add, "michael@example.ch", "geheim123"); add.goto(ADMIN); add.wait_for_timeout(900)
+        add.screenshot(path=str(OUT / "admin_pc_dunkel.png"), full_page=True); ctxd.close(); ctxa.close()
+        rest("POST", "/rpc/sp_push_unsubscribe", {"p_endpoint": EP}, jwt=W)
 
         ctx, ph = device("phone")
         login(ph, "michael@example.ch", "geheim123")

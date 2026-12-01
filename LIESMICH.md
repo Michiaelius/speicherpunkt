@@ -13,6 +13,7 @@ Statische Seite (GitHub Pages) plus Supabase für Konten, Abgleich und KI-Vorsch
 | `willkommen/` | Landingpage mit Warteliste (speicherpunkt.zbinden.space/willkommen/) |
 | `beta/` | Einstieg für Tester (speicherpunkt.zbinden.space/beta/): Einrichten in vier Schritten, Bitte um Rückmeldung |
 | `404.html` | Hinweis bei falscher Adresse |
+| `admin/` | Übersicht für den Betreiber (speicherpunkt.zbinden.space/admin/), nur für eingetragene Konten |
 | `datenschutz.html`, `impressum.html` | Rechtstexte; gelb markierte Stellen vor dem Veröffentlichen ausfüllen |
 | `seiten.css` | gemeinsames Aussehen von Landingpage und Rechtstexten |
 | `sw.js` | Offline-Cache, damit die App ohne Internet startet |
@@ -103,6 +104,20 @@ Kontrolle: Edge Functions → push → Logs, oder im SQL Editor `select * from c
 Supabase → Table Editor → **sp_wiederkehr**. Eine Zeile pro Woche, in der Geräte zum ersten Mal kamen:
 wie viele Geräte, und wie viele davon in Woche 1, in Woche 2 oder später wieder da waren.
 Gezählt wird anonym (zufällige Gerätenummer und Datum, höchstens einmal pro Tag); in den Einstellungen der App abschaltbar.
+
+## Übersicht für den Betreiber
+
+Unter **speicherpunkt.zbinden.space/admin/**: Nutzung (Konten, Geräte pro Tag), Wiederkehr, Zustand der Erinnerungen,
+Rückmeldungen, Warteliste, neueste Konten und Support-Werkzeuge (Konto nachschlagen, Probe-Mitteilung an ein Konto,
+Zeitplan sofort auslösen). Die Seite zeigt technische Angaben, nie den Inhalt von Projekten.
+
+Einrichten:
+1. `supabase-setup.sql` im SQL Editor ausführen.
+2. In der App anmelden, dann `/admin/` öffnen. Die Seite zeigt eine Zeile SQL mit der Nummer des eigenen Kontos.
+   Diese Zeile einmal im SQL Editor ausführen und die Seite neu laden.
+
+Zugriff haben nur Konten in der Tabelle `sp_admins`. Geprüft wird in der Datenbank (Funktionen `sp_admin_*`), nicht in der Seite:
+Wer die Adresse kennt, aber nicht eingetragen ist, bekommt keine Daten. Zugriff entziehen: Zeile in `sp_admins` löschen.
 
 ## Rückmeldungen lesen
 

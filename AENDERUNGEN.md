@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1. Dezember 2026 (App bleibt Version 11)
+
+- **Übersicht für den Betreiber** unter `/admin/`: Nutzung, Wiederkehr, Zustand der Erinnerungen, Rückmeldungen, Warteliste
+  und Support-Werkzeuge, auch auf dem Handy. Nur für Konten in `sp_admins`; zeigt keine Projektinhalte.
+  Einrichten siehe `LIESMICH.md`.
+
 ## Version 11 (30. November 2026)
 
 Neu

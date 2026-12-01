@@ -352,6 +352,152 @@ revoke all on public.sp_feedback from anon, authenticated;
 grant insert on public.sp_feedback to anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------
+-- Übersicht für den Betreiber (ab Version 12): speicherpunkt.zbinden.space/admin/
+-- Zugriff nur für Konten in sp_admins. Eintragen (eigene E-Mail-Adresse des App-Kontos einsetzen):
+--   insert into public.sp_admins (user_id) select id from auth.users where email = 'DEINE@ADRESSE' on conflict do nothing;
+-- Die Übersicht zeigt Zahlen und technische Angaben zu Konten, aber nie den Inhalt von Projekten.
+-- ---------------------------------------------------------------------------------------------
+create table if not exists public.sp_admins (
+  user_id uuid primary key references auth.users (id) on delete cascade
+);
+alter table public.sp_admins enable row level security;
+revoke all on public.sp_admins from anon, authenticated;
+
+create or replace function public.sp_is_admin()
+returns boolean language sql security definer set search_path = public stable
+as $$ select exists (select 1 from public.sp_admins where user_id = auth.uid()) $$;
+
+create or replace function public.sp_admin_guard()
+returns void language plpgsql security definer set search_path = public
+as $$
+begin
+  if auth.uid() is null or not exists (select 1 from public.sp_admins where user_id = auth.uid()) then
+    raise exception 'kein Zugriff' using errcode = '42501';
+  end if;
+end $$;
+
+create or replace function public.sp_admin_overview()
+returns jsonb language plpgsql security definer set search_path = public
+as $$
+declare
+  ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
+  konten jsonb; daten jsonb; push jsonb; zaehlung jsonb; warte jsonb; fb jsonb; neu jsonb; v_cron jsonb; v_net jsonb; vor jsonb;
+begin
+  perform public.sp_admin_guard();
+  select jsonb_build_object('total', count(*), 'bestaetigt', count(*) filter (where email_confirmed_at is not null),
+           'neu_7_tage', count(*) filter (where created_at > now() - interval '7 days')) into konten from auth.users;
+  with pr as (
+    select st.user_id, st.updated_at, e as p from public.sp_state st
+    left join lateral jsonb_array_elements(case when jsonb_typeof(st.data -> 'projects') = 'array' then st.data -> 'projects' else '[]'::jsonb end) e on true
+  )
+  select jsonb_build_object(
+    'konten_mit_projekt', count(distinct user_id) filter (where p is not null),
+    'konten_aktiv_7_tage', count(distinct user_id) filter (where updated_at > ms - 7 * 86400000::bigint),
+    'projekte', count(p),
+    'fertig', count(p) filter (where jsonb_typeof(p -> 'finished') = 'number'),
+    'ruht', count(p) filter (where p -> 'paused' = 'true'::jsonb and jsonb_typeof(p -> 'finished') is distinct from 'number'),
+    'speicherpunkte', coalesce(sum(case when jsonb_typeof(p -> 'saves') = 'array' then jsonb_array_length(p -> 'saves') else 0 end), 0),
+    'erinnerungen_offen', count(p) filter (where jsonb_typeof(p -> 'remindAt') = 'number' and (p ->> 'remindAt')::numeric > ms
+                                             and p -> 'paused' is distinct from 'true'::jsonb and jsonb_typeof(p -> 'finished') is distinct from 'number')
+  ) into daten from pr;
+  begin execute $q$ select coalesce(jsonb_agg(to_jsonb(x)), '[]'::jsonb) from (select d.status, d.start_time as zeit, left(d.return_message, 200) as meldung
+      from cron.job_run_details d join cron.job j on j.jobid = d.jobid where j.jobname = 'speicherpunkt-push' order by d.start_time desc limit 5) x $q$ into v_cron;
+  exception when others then v_cron := null; end;
+  begin execute $q$ select coalesce(jsonb_agg(to_jsonb(x)), '[]'::jsonb) from (select r.status_code as status, r.created as zeit, r.timed_out as zeitueberschreitung,
+      left(coalesce(r.error_msg, r.content::text), 200) as meldung from net._http_response r order by r.created desc limit 5) x $q$ into v_net;
+  exception when others then v_net := null; end;
+  select jsonb_build_object(
+    'geraete', (select count(*) from public.sp_push_subs),
+    'konten', (select count(distinct user_id) from public.sp_push_subs),
+    'schluessel', exists (select 1 from public.sp_push_keys),
+    'gesendet_24_std', (select count(*) from public.sp_push_sent where sent_at > now() - interval '24 hours'),
+    'gesendet_3_tage', (select count(*) from public.sp_push_sent),
+    'letzter_lauf', (select max(created_at) from public.sp_push_nonce),
+    'zeitplan', v_cron, 'aufrufe', v_net) into push;
+  select jsonb_build_object(
+    'heute', (select count(*) from public.sp_visits where day = current_date),
+    'geraete_7_tage', (select count(distinct device) from public.sp_visits where day > current_date - 7),
+    'geraete_total', (select count(distinct device) from public.sp_visits),
+    'tage', (select jsonb_agg(jsonb_build_object('tag', g::date, 'geraete', (select count(*) from public.sp_visits v where v.day = g::date)) order by g)
+             from generate_series(current_date - 13, current_date, interval '1 day') g),
+    'wiederkehr', (select coalesce(jsonb_agg(to_jsonb(w)), '[]'::jsonb) from (select * from public.sp_wiederkehr limit 8) w)) into zaehlung;
+  select jsonb_build_object('total', (select count(*) from public.sp_waitlist),
+    'eintraege', (select coalesce(jsonb_agg(to_jsonb(w)), '[]'::jsonb) from (select email, note as antwort, source as quelle, created_at as zeit from public.sp_waitlist order by created_at desc limit 30) w)) into warte;
+  select jsonb_build_object('gut', count(*) filter (where rating = 'gut'), 'mittel', count(*) filter (where rating = 'mittel'), 'schlecht', count(*) filter (where rating = 'schlecht'),
+    'total', count(*),
+    'eintraege', (select coalesce(jsonb_agg(to_jsonb(f)), '[]'::jsonb) from (select rating as antwort, note as text, days as tage, version, created_at as zeit from public.sp_feedback order by created_at desc limit 30) f)) into fb
+  from public.sp_feedback;
+  select coalesce(jsonb_agg(to_jsonb(n)), '[]'::jsonb) into neu from (
+    select u.email, u.created_at as erstellt, u.email_confirmed_at is not null as bestaetigt,
+           coalesce((select case when jsonb_typeof(st.data -> 'projects') = 'array' then jsonb_array_length(st.data -> 'projects') else 0 end from public.sp_state st where st.user_id = u.id), 0) as projekte,
+           (select count(*) from public.sp_push_subs s where s.user_id = u.id) as geraete
+    from auth.users u order by u.created_at desc limit 20) n;
+  select jsonb_build_object('heute', coalesce(sum(n) filter (where day = current_date), 0), 'sieben_tage', coalesce(sum(n) filter (where day > current_date - 7), 0)) into vor from public.sp_usage;
+  return jsonb_build_object('stand', now(), 'konten', konten, 'daten', daten, 'push', push, 'zaehlung', zaehlung, 'warteliste', warte,
+    'feedback', fb, 'neueste_konten', neu, 'vorschlaege', vor, 'datenbank_mb', round(pg_database_size(current_database()) / 1048576.0, 1));
+end $$;
+
+-- Support: technische Angaben zu einem Konto (ohne Projektinhalte).
+create or replace function public.sp_admin_user(p_email text)
+returns jsonb language plpgsql security definer set search_path = public
+as $$
+declare u record; st record; ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint; n_proj int := 0; n_saves int := 0; n_rem int := 0;
+begin
+  perform public.sp_admin_guard();
+  select id, email, created_at, email_confirmed_at, last_sign_in_at into u from auth.users where lower(email) = lower(trim(p_email)) limit 1;
+  if not found then return jsonb_build_object('gefunden', false); end if;
+  select data, updated_at, rev into st from public.sp_state where user_id = u.id;
+  if found and jsonb_typeof(st.data -> 'projects') = 'array' then
+    select count(*), coalesce(sum(case when jsonb_typeof(p -> 'saves') = 'array' then jsonb_array_length(p -> 'saves') else 0 end), 0),
+           count(*) filter (where jsonb_typeof(p -> 'remindAt') = 'number' and (p ->> 'remindAt')::numeric > ms)
+      into n_proj, n_saves, n_rem from jsonb_array_elements(st.data -> 'projects') p;
+  end if;
+  return jsonb_build_object('gefunden', true, 'id', u.id, 'email', u.email, 'erstellt', u.created_at, 'bestaetigt', u.email_confirmed_at is not null,
+    'letzte_anmeldung', u.last_sign_in_at, 'projekte', n_proj, 'speicherpunkte', n_saves, 'erinnerungen_offen', n_rem,
+    'zuletzt_geaendert', case when st.updated_at > 0 then to_timestamp(st.updated_at / 1000.0) end, 'aenderungen', st.rev,
+    'datenmenge_kb', case when st.data is not null then round(octet_length(st.data::text) / 1024.0, 1) end,
+    'geraete', (select count(*) from public.sp_push_subs s where s.user_id = u.id),
+    'mitteilungen_3_tage', (select count(*) from public.sp_push_sent t join public.sp_push_subs s on s.id = t.sub_id where s.user_id = u.id),
+    'letzte_mitteilung', (select max(t.sent_at) from public.sp_push_sent t join public.sp_push_subs s on s.id = t.sub_id where s.user_id = u.id),
+    'vorschlaege_heute', coalesce((select n from public.sp_usage where user_id = u.id and day = current_date), 0));
+end $$;
+
+-- Support: Probe-Mitteilung an alle Geräte eines Kontos. Gibt die Anzahl Geräte zurück.
+create or replace function public.sp_admin_push_test(p_user uuid)
+returns int language plpgsql security definer set search_path = public
+as $$
+declare n int;
+begin
+  perform public.sp_admin_guard();
+  update public.sp_push_subs set test_at = now() where user_id = p_user;
+  get diagnostics n = row_count;
+  if n > 0 then begin perform public.sp_push_tick(); exception when others then null; end; end if;
+  return n;
+end $$;
+
+-- Support: Zeitplan sofort auslösen (statt bis zu 5 Minuten zu warten).
+create or replace function public.sp_admin_tick()
+returns text language plpgsql security definer set search_path = public
+as $$
+begin
+  perform public.sp_admin_guard();
+  begin perform public.sp_push_tick(); exception when others then return 'Fehler: ' || sqlerrm; end;
+  return 'ausgelöst';
+end $$;
+
+revoke all on function public.sp_is_admin()              from public, anon;
+revoke all on function public.sp_admin_guard()           from public, anon, authenticated;
+revoke all on function public.sp_admin_overview()        from public, anon;
+revoke all on function public.sp_admin_user(text)        from public, anon;
+revoke all on function public.sp_admin_push_test(uuid)   from public, anon;
+revoke all on function public.sp_admin_tick()            from public, anon;
+grant execute on function public.sp_is_admin()            to authenticated;
+grant execute on function public.sp_admin_overview()      to authenticated;
+grant execute on function public.sp_admin_user(text)      to authenticated;
+grant execute on function public.sp_admin_push_test(uuid) to authenticated;
+grant execute on function public.sp_admin_tick()          to authenticated;
+
+-- ---------------------------------------------------------------------------------------------
 -- Zeitplan für die Erinnerungen einschalten (ganz am Schluss, damit ein Fehler hier nichts anderes stört)
 -- ---------------------------------------------------------------------------------------------
 create or replace function public.sp_push_zeitplan()

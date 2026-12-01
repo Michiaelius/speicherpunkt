@@ -6,7 +6,8 @@ do $$ begin
 end $$;
 grant anon, authenticated to authenticator;
 create schema if not exists auth;
-create table if not exists auth.users (id uuid primary key default gen_random_uuid(), email text unique);
+create table if not exists auth.users (id uuid primary key default gen_random_uuid(), email text unique,
+  created_at timestamptz not null default now(), email_confirmed_at timestamptz default now(), last_sign_in_at timestamptz);
 create or replace function auth.uid() returns uuid language sql stable as $$
   select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''),
                   (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid
